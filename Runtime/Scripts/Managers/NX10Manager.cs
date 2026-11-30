@@ -91,25 +91,6 @@ namespace NX10
             inferenceManager?.Initialise(telemetryManager, networkingManager);
         }
 
-        private void OnDestroy()
-        {
-            if (telemetryManager != null)
-            {
-                telemetryManager.sendTelemetryDataRequest -= SendTelemetryData;
-                telemetryManager.onInactivityThresholdExceeded -= HandleDeploymentSessionInactivityExceeded;
-            }
-
-            if (attributesManager != null)
-            {
-                attributesManager.sendAttributesRequest -= SendAttributeRequest;
-            }
-
-            if (_instance == this)
-            {
-                _instance = null;
-            }
-        }
-
         private void OnApplicationPause(bool pauseStatus)
         {
             if (pauseStatus)
