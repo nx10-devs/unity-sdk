@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
 using NUnit.Framework;
 using UnityEngine;
@@ -201,6 +202,8 @@ namespace NX10.Tests
 
             // 3 gameplay events + app_backgrounded + app_foregrounded = 5 events in the same deployment session
             Assert.AreEqual(5f, tensors["current_session_event_add_prior_count"][0], 0.001f);
+            // Pre-pause events are >= 300s old; only app_foregrounded at t = 360s is within the last 60s
+            Assert.AreEqual(1f, tensors["recent_60s_event_add_count"][0], 0.001f);
             // Interstitial happened at t = 60s; resume is at t = 360s -> 300s ago
             Assert.AreEqual(300f, tensors["seconds_since_previous_interstitial"][0], 0.01f);
             // Total elapsed deployment session time = 60s + 300s = 360s
@@ -257,16 +260,19 @@ namespace NX10.Tests
             Assert.AreEqual(1, fetchCount, "Expected exactly 1 GET /routes/metrics call after >300s pause");
             Assert.AreEqual(TestMetricsEndpoint, capturedUri);
             Assert.AreEqual(TestBearerToken, capturedToken);
+            Assert.AreEqual(_mockUtcNow, _manager.CurrentSession.MetricsLastUpdatedUtc);
 
             Dictionary<string, float[]> tensors = _inference.CaptureTensorArraysForTesting();
 
             // Local macro features restarted before app_foregrounded:
             // - elapsed_session_seconds restarted at 0
-            // - seconds_since_previous_interstitial cleared to 0 (no interstitial in new deployment session)
+            // - seconds_since_previous_interstitial cleared to -1 (no interstitial in new deployment session)
             // - current_session_event_add_prior_count == 1 (the app_foregrounded event of the new deployment session)
+            // - recent_60s_event_add_count == 1 (falls back to new session count while elapsed < 60s)
             Assert.AreEqual(0f, tensors["elapsed_session_seconds"][0], 0.01f);
-            Assert.AreEqual(0f, tensors["seconds_since_previous_interstitial"][0], 0.01f);
+            Assert.AreEqual(-1f, tensors["seconds_since_previous_interstitial"][0], 0.01f);
             Assert.AreEqual(1f, tensors["current_session_event_add_prior_count"][0], 0.001f);
+            Assert.AreEqual(1f, tensors["recent_60s_event_add_count"][0], 0.001f);
 
             // Refreshed cloud macro features applied
             Assert.AreEqual(11f, tensors["prior_interstitial_count"][0], 0.001f);
@@ -308,8 +314,9 @@ namespace NX10.Tests
 
             Dictionary<string, float[]> tensors = _inference.CaptureTensorArraysForTesting();
             Assert.AreEqual(0f, tensors["elapsed_session_seconds"][0], 0.01f);
-            Assert.AreEqual(0f, tensors["seconds_since_previous_interstitial"][0], 0.01f);
+            Assert.AreEqual(-1f, tensors["seconds_since_previous_interstitial"][0], 0.01f);
             Assert.AreEqual(0f, tensors["current_session_event_add_prior_count"][0], 0.001f);
+            Assert.AreEqual(0f, tensors["recent_60s_event_add_count"][0], 0.001f);
             Assert.AreEqual(8f, tensors["prior_sessions_count"][0], 0.001f);
             Assert.AreEqual(20f, tensors["prior_interstitial_count"][0], 0.001f);
         }
@@ -445,6 +452,286 @@ namespace NX10.Tests
             Assert.AreEqual(2, attempts, "Retry loop must terminate once StopSession invalidates the session");
             Assert.AreEqual(false, completedOutcome);
             Assert.AreEqual(4f, session.GetMetric("completed-session-count"), 0.001f);
+        }
+
+        [Test]
+        public void Recent60sEventAddCount_Under60Seconds_FallsBackToCurrentSessionPriorCount()
+        {
+            SeedActiveSession();
+            _manager.AutoTrackAppLifecycle = false;
+            _manager.StartTelemetry();
+
+            Assert.AreEqual(0f, _inference.CaptureTensorArraysForTesting()["recent_60s_event_add_count"][0], 0.001f);
+            Assert.AreEqual(0, _manager.LocalRecent60sEventAddCount);
+
+            _mockUtcNow = _mockUtcNow.AddSeconds(15);
+            _manager.SendEvent("hand_dealt");
+            _manager.SendEvent("player_hit");
+
+            _mockUtcNow = _mockUtcNow.AddSeconds(44.999); // t = 59.999s (< 60s)
+            _manager.SendOutcomeEvent("reward_offer", NX10Manager.Outcome.Converted);
+
+            Dictionary<string, float[]> tensors = _inference.CaptureTensorArraysForTesting();
+            Assert.AreEqual(3f, tensors["current_session_event_add_prior_count"][0], 0.001f);
+            Assert.AreEqual(3f, tensors["recent_60s_event_add_count"][0], 0.001f);
+            Assert.AreEqual(3, _manager.LocalRecent60sEventAddCount);
+        }
+
+        [Test]
+        public void Recent60sEventAddCount_RollingWindowAndInclusive60SecondBoundary()
+        {
+            DateTime t0 = _mockUtcNow;
+            SeedActiveSession();
+            _manager.AutoTrackAppLifecycle = false;
+            _manager.StartTelemetry();
+
+            // Event 1 at t = 0.0s
+            _manager.SendEvent("event_t0");
+
+            // Events 2 & 3 at t = 10.0s
+            _mockUtcNow = t0.AddSeconds(10.0);
+            _manager.SendEvent("event_t10_a");
+            _manager.SendEvent("event_t10_b");
+
+            // Event 4 at t = 50.0s
+            _mockUtcNow = t0.AddSeconds(50.0);
+            _manager.SendEvent("event_t50");
+
+            // Exact 60.0s boundary from t0: event_t0 is exactly 60.0s old (inclusive <= 60s)
+            _mockUtcNow = t0.AddSeconds(60.0);
+            Dictionary<string, float[]> at60 = _inference.CaptureTensorArraysForTesting();
+            Assert.AreEqual(4f, at60["current_session_event_add_prior_count"][0], 0.001f);
+            Assert.AreEqual(4f, at60["recent_60s_event_add_count"][0], 0.001f);
+
+            // At t = 60.001s: event_t0 (> 60s old) drops out
+            _mockUtcNow = t0.AddSeconds(60.001);
+            Dictionary<string, float[]> after60 = _inference.CaptureTensorArraysForTesting();
+            Assert.AreEqual(4f, after60["current_session_event_add_prior_count"][0], 0.001f);
+            Assert.AreEqual(3f, after60["recent_60s_event_add_count"][0], 0.001f);
+
+            // At t = 70.0s: events at t = 10.0s are exactly 60.0s old (still included)
+            _mockUtcNow = t0.AddSeconds(70.0);
+            Assert.AreEqual(3f, _inference.CaptureTensorArraysForTesting()["recent_60s_event_add_count"][0], 0.001f);
+
+            // At t = 70.001s: events at t = 10.0s age out; only event_t50 remains
+            _mockUtcNow = t0.AddSeconds(70.001);
+            Assert.AreEqual(1f, _inference.CaptureTensorArraysForTesting()["recent_60s_event_add_count"][0], 0.001f);
+
+            // At t = 110.001s: all events have aged out of 60s window, while session prior count remains 4
+            _mockUtcNow = t0.AddSeconds(110.001);
+            Dictionary<string, float[]> allAgedOut = _inference.CaptureTensorArraysForTesting();
+            Assert.AreEqual(4f, allAgedOut["current_session_event_add_prior_count"][0], 0.001f);
+            Assert.AreEqual(0f, allAgedOut["recent_60s_event_add_count"][0], 0.001f);
+        }
+
+        [Test]
+        public void Recent60sEventAddCount_TracksEventsAcrossStoppedTelemetryWithinSameDeploymentSession()
+        {
+            DateTime t0 = _mockUtcNow;
+            SeedActiveSession();
+            _manager.AutoTrackAppLifecycle = false;
+
+            // Event fired at t = 5s BEFORE StartTelemetry()
+            _mockUtcNow = t0.AddSeconds(5.0);
+            _manager.SendEvent("pre_telemetry_event");
+
+            _mockUtcNow = t0.AddSeconds(10.0);
+            _manager.StartTelemetry();
+
+            _mockUtcNow = t0.AddSeconds(20.0);
+            _manager.SendEvent("in_window_event");
+
+            _mockUtcNow = t0.AddSeconds(25.0);
+            _manager.StopTelemetry();
+
+            // Event fired while telemetry is stopped
+            _mockUtcNow = t0.AddSeconds(40.0);
+            _manager.SendEvent("between_windows_event");
+
+            _mockUtcNow = t0.AddSeconds(45.0);
+            _manager.StartTelemetry();
+
+            // At t = 62s: all 3 events (5s, 20s, 40s) are <= 60s old
+            _mockUtcNow = t0.AddSeconds(62.0);
+            Dictionary<string, float[]> at62 = _inference.CaptureTensorArraysForTesting();
+            Assert.AreEqual(3f, at62["current_session_event_add_prior_count"][0], 0.001f);
+            Assert.AreEqual(3f, at62["recent_60s_event_add_count"][0], 0.001f);
+
+            // At t = 66s: pre_telemetry_event at 5s is 61s old and drops out
+            _mockUtcNow = t0.AddSeconds(66.0);
+            Dictionary<string, float[]> at66 = _inference.CaptureTensorArraysForTesting();
+            Assert.AreEqual(3f, at66["current_session_event_add_prior_count"][0], 0.001f);
+            Assert.AreEqual(2f, at66["recent_60s_event_add_count"][0], 0.001f);
+        }
+
+        [UnityTest]
+        public IEnumerator InputTensorFiltering_BuildsOnlyModelInputs_AndPotatoRushModelIgnoresExtraTensors()
+        {
+            SeedActiveSession();
+            _manager.AutoTrackAppLifecycle = false;
+            _manager.StartTelemetry();
+
+            _mockUtcNow = _mockUtcNow.AddSeconds(10.0);
+            _manager.SendEvent("hand_dealt");
+
+            var mdrsRequiredInputs = new HashSet<string>(StringComparer.Ordinal)
+            {
+                "recent_60s_event_add_count",
+                "current_session_event_add_prior_count",
+                "elapsed_session_seconds",
+                "is_ios"
+            };
+
+            Dictionary<string, float[]> filtered = _inference.CaptureTensorArraysForTesting(0.0, mdrsRequiredInputs);
+            Assert.AreEqual(4, filtered.Count);
+            Assert.IsTrue(filtered.ContainsKey("recent_60s_event_add_count"));
+            Assert.IsFalse(filtered.ContainsKey("seconds_since_previous_interstitial"));
+            Assert.AreEqual(1f, filtered["recent_60s_event_add_count"][0], 0.001f);
+
+            string onnxPath = Path.GetFullPath("Packages/NX10/potato_rush_poc_twotower.onnx");
+            if (File.Exists(onnxPath))
+            {
+                _inference.Service.LoadFromFile(onnxPath);
+                Assert.IsFalse(_inference.Service.HasInput("recent_60s_event_add_count"));
+                Assert.IsTrue(_inference.Service.HasInput("seconds_since_previous_interstitial"));
+
+                float[] prediction = null;
+                _inference.RunInference(result => prediction = result, maxMsPerFrame: 1000f);
+                while (_inference.IsInferring)
+                {
+                    yield return null;
+                }
+
+                Assert.IsNotNull(prediction);
+                Assert.Greater(prediction.Length, 0);
+            }
+        }
+
+        [Test]
+        public void PurchaseLocalMetrics_CountsOnlyConvertedIap_AndOnlySoftCurrencySpendEvents()
+        {
+            SeedActiveSession();
+            _manager.AutoTrackAppLifecycle = false;
+            _manager.StartTelemetry();
+
+            // Non-qualifying IAP / outcome events (must NOT increment curr_session_iap_converted_prior)
+            _manager.SendEvent("in_app_purchase", new Dictionary<string, object> { { "sku", "pack_1" } });
+            _manager.SendOutcomeEvent("in_app_purchase", NX10Manager.Outcome.UnConverted, new Dictionary<string, object> { { "sku", "pack_1" } });
+            _manager.SendOutcomeEvent("no_ads_purchased", NX10Manager.Outcome.Converted);
+
+            // Qualifying converted IAP #1
+            _manager.SendOutcomeEvent("in_app_purchase", NX10Manager.Outcome.Converted, new Dictionary<string, object> { { "sku", "pack_1" } });
+
+            // Qualifying converted IAP #2 while sensor telemetry is stopped (e.g. store overlay)
+            _manager.StopTelemetry();
+            _manager.SendOutcomeEvent("in_app_purchase", NX10Manager.Outcome.Converted, new Dictionary<string, object> { { "sku", "pack_2" } });
+            _manager.StartTelemetry();
+
+            // Qualifying soft-currency spend events (counts event occurrences, NOT amount)
+            _manager.SendEvent("virtual_currency_spent", new Dictionary<string, object>
+            {
+                { "currency", "coins" },
+                { "amount", 500 }
+            });
+            _manager.SendEvent("virtual_currency_spent", new Dictionary<string, object>
+            {
+                { "type", "chips" },
+                { "amount", 250 }
+            });
+            _manager.SendEvent("virtual_currency_spent"); // COALESCE(currency, type, "soft") -> "soft"
+            _manager.SendEvent("virtual_currency_spent", new Dictionary<string, object>
+            {
+                { "currency", "gold" },
+                { "is_hard_currency", false }
+            });
+
+            // Non-qualifying hard-currency spend & earn events (must NOT increment curr_session_soft_currency_spend_prior)
+            _manager.SendEvent("virtual_currency_spent", new Dictionary<string, object> { { "currency", "gold" }, { "amount", 50 } });
+            _manager.SendEvent("virtual_currency_spent", new Dictionary<string, object> { { "currency", "Diamonds" }, { "amount", 10 } });
+            _manager.SendEvent("virtual_currency_spent", new Dictionary<string, object> { { "type", "GEMS" }, { "amount", 5 } });
+            _manager.SendEvent("virtual_currency_spent", new Dictionary<string, object> { { "currency", "  rubies  " }, { "amount", 3 } });
+            _manager.SendEvent("virtual_currency_spent", new Dictionary<string, object> { { "currency", "coins" }, { "is_hard_currency", true } });
+            _manager.SendEvent("virtual_currency_gained", new Dictionary<string, object> { { "currency", "coins" }, { "amount", 100 } });
+
+            Dictionary<string, float[]> tensors = _inference.CaptureTensorArraysForTesting();
+            Assert.AreEqual(2f, tensors["curr_session_iap_converted_prior"][0], 0.001f);
+            Assert.AreEqual(4f, tensors["curr_session_soft_currency_spend_prior"][0], 0.001f);
+            Assert.AreEqual(2, _manager.LocalIapConvertedCount);
+            Assert.AreEqual(4, _manager.LocalSoftCurrencySpendCount);
+        }
+
+        [UnityTest]
+        public IEnumerator PurchaseLocalMetrics_PreservedUnder300sPause_AndResetOver300sInactivity()
+        {
+            SeedActiveSession();
+            _manager.AutoTrackAppLifecycle = true;
+            _networking.MetricsTransportOverride = (uri, token, done) =>
+            {
+                done(true, "{\"data\":{\"metrics\":{\"prior_iap_converted_count\":6,\"prior_soft_currency_earn_count\":24}}}");
+                return EmptyRoutine();
+            };
+
+            _manager.StartTelemetry();
+
+            _mockUtcNow = _mockUtcNow.AddSeconds(20);
+            _manager.SendOutcomeEvent("in_app_purchase", NX10Manager.Outcome.Converted);
+            _manager.SendEvent("virtual_currency_spent", new Dictionary<string, object> { { "currency", "coins" } });
+            _manager.SendEvent("virtual_currency_spent", new Dictionary<string, object> { { "currency", "chips" } });
+
+            // Pause <= 300s: preserved
+            InvokeLifecycleMethod(_manager, "OnApplicationPause", true);
+            _mockUtcNow = _mockUtcNow.AddSeconds(120);
+            InvokeLifecycleMethod(_manager, "OnApplicationPause", false);
+
+            Dictionary<string, float[]> afterShortPause = _inference.CaptureTensorArraysForTesting();
+            Assert.AreEqual(1f, afterShortPause["curr_session_iap_converted_prior"][0], 0.001f);
+            Assert.AreEqual(2f, afterShortPause["curr_session_soft_currency_spend_prior"][0], 0.001f);
+
+            // Pause > 300s: reset local purchase counters and apply refreshed cloud purchase metrics
+            InvokeLifecycleMethod(_manager, "OnApplicationPause", true);
+            _mockUtcNow = _mockUtcNow.AddSeconds(300.1);
+            InvokeLifecycleMethod(_manager, "OnApplicationPause", false);
+            yield return null;
+
+            Dictionary<string, float[]> afterLongPause = _inference.CaptureTensorArraysForTesting();
+            Assert.AreEqual(0f, afterLongPause["curr_session_iap_converted_prior"][0], 0.001f);
+            Assert.AreEqual(0f, afterLongPause["curr_session_soft_currency_spend_prior"][0], 0.001f);
+            Assert.AreEqual(6f, afterLongPause["prior_iap_converted_count"][0], 0.001f);
+            Assert.AreEqual(24f, afterLongPause["prior_soft_currency_earn_count"][0], 0.001f);
+        }
+
+        [Test]
+        public void DynamicCloudMetricPassthrough_ResolvesSnakeAndKebabMetrics_AndDefaultsMissingRequiredToZero()
+        {
+            SeedActiveSession(new Dictionary<string, float>
+            {
+                { "interstitial-ad-count", 10f },
+                { "prior_iap_converted_count", 3f },
+                { "prior-soft-currency-earn-count", 42f },
+                { "historical-median-max-part-seconds", 125.5f }
+            });
+
+            Dictionary<string, float[]> allTensors = _inference.CaptureTensorArraysForTesting();
+            Assert.AreEqual(10f, allTensors["prior_interstitial_count"][0], 0.001f);
+            Assert.IsFalse(allTensors.ContainsKey("interstitial_ad_count"), "Legacy aliased cloud keys should not be duplicated");
+            Assert.AreEqual(3f, allTensors["prior_iap_converted_count"][0], 0.001f);
+            Assert.AreEqual(42f, allTensors["prior_soft_currency_earn_count"][0], 0.001f);
+            Assert.AreEqual(125.5f, allTensors["historical_median_max_part_seconds"][0], 0.001f);
+
+            var purchaseModelInputs = new HashSet<string>(StringComparer.Ordinal)
+            {
+                "curr_session_iap_converted_prior",
+                "curr_session_soft_currency_spend_prior",
+                "prior_iap_converted_count",
+                "prior_soft_currency_earn_count",
+                "unseeded_cloud_metric"
+            };
+
+            Dictionary<string, float[]> filtered = _inference.CaptureTensorArraysForTesting(0.0, purchaseModelInputs);
+            Assert.AreEqual(5, filtered.Count);
+            Assert.AreEqual(3f, filtered["prior_iap_converted_count"][0], 0.001f);
+            Assert.AreEqual(42f, filtered["prior_soft_currency_earn_count"][0], 0.001f);
+            Assert.AreEqual(0f, filtered["unseeded_cloud_metric"][0], 0.001f);
         }
     }
 }

@@ -62,6 +62,32 @@ namespace NX10
             }
         }
 
+        public NX10SDKSession CurrentSession => networkingManager != null ? networkingManager.CurrentSession : null;
+        public bool IsModelReady => inferenceManager != null && inferenceManager.IsReady;
+        public ModelDefinition ActiveAdPropensityModel =>
+            CurrentSession != null && inferenceManager != null
+                ? CurrentSession.PeekAdPropensityModel(inferenceManager.ModelNameOverride, inferenceManager.ModelVersionOverride)
+                : null;
+        public bool IsRefreshingMetrics => networkingManager != null && networkingManager.IsRefreshingMetrics;
+        public int LocalEventAddCount =>
+            telemetryManager?.CurrentInferenceWindow != null
+                ? telemetryManager.CurrentInferenceWindow.eventAddCount
+                : (telemetryManager != null ? telemetryManager.SessionEventAddCount : 0);
+        public int LocalRecent60sEventAddCount =>
+            inferenceManager != null
+                ? inferenceManager.ComputeRecent60sEventAddCount(NX10SystemClock.UtcNow)
+                : (telemetryManager != null ? telemetryManager.GetRecentEventAddCount(NX10SystemClock.UtcNow) : 0);
+        public int LocalIapConvertedCount =>
+            telemetryManager != null ? telemetryManager.SessionIapConvertedCount : 0;
+        public int LocalSoftCurrencySpendCount =>
+            telemetryManager != null ? telemetryManager.SessionSoftCurrencySpendCount : 0;
+        public DateTime? LastInterstitialUtc =>
+            telemetryManager?.CurrentInferenceWindow != null
+                ? telemetryManager.CurrentInferenceWindow.timeOfLastInterstitial
+                : telemetryManager?.TimeOfLastInterstitial;
+        public DateTime? DeploymentSessionStartTimeUtc =>
+            inferenceManager != null ? (DateTime?)inferenceManager.DeploymentSessionStartTimeUtc : null;
+
         protected void Awake()
         {
             if (_instance == null)
@@ -225,6 +251,7 @@ namespace NX10
                         session.acquisitionWindowSize, session.telemetryCompression, session.dpi);
 
                     string modelUrl = session.GetAdPropensityUrl(inferenceManager.ModelNameOverride, inferenceManager.ModelVersionOverride);
+                    Debug.Log(modelUrl);
                     if (!string.IsNullOrWhiteSpace(modelUrl))
                     {
                         _ = inferenceManager.InitializeModelAsync(modelUrl);
@@ -345,11 +372,12 @@ namespace NX10
         public void SendOutcomeEvent(string eventName, Outcome outcome, Dictionary<string, object> eventData = null)
         {
             string timeStamp = GetCurrentTimestamp();
-            networkingManager.SendEvent(eventName, timeStamp, outcome.ToString(), eventData);
+            string outcomeValue = outcome.ToString();
+            networkingManager.SendEvent(eventName, timeStamp, outcomeValue, eventData);
 
             if (IsSessionValid)
             {
-                telemetryManager.RecordEvent(eventName, eventData);
+                telemetryManager.RecordEvent(eventName, eventData, outcomeValue);
             }
         }
 

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
@@ -8,6 +9,8 @@ namespace NX10
     {
         public string Token { get; private set; }
         public IReadOnlyList<EndpointInfo> Endpoints => _endpoints;
+        public IReadOnlyDictionary<string, float> Metrics => _metrics;
+        public DateTime? MetricsLastUpdatedUtc { get; private set; }
 
         private List<EndpointInfo> _endpoints = new List<EndpointInfo>();
         private List<ModelDefinition> _ad_propensity_models = new List<ModelDefinition>();
@@ -120,12 +123,24 @@ namespace NX10
             }
 
             _metrics = sanitized;
+            MetricsLastUpdatedUtc = NX10SystemClock.UtcNow;
             return true;
+        }
+
+        public bool TryGetMetric(string metricName, out float value)
+        {
+            if (!string.IsNullOrEmpty(metricName) && _metrics.TryGetValue(metricName, out value))
+            {
+                return true;
+            }
+
+            value = 0f;
+            return false;
         }
 
         public float GetMetric(string metricName)
         {
-            if(_metrics.TryGetValue(metricName, out var metric))
+            if (TryGetMetric(metricName, out var metric))
             {
                 return metric;
             }
@@ -151,14 +166,22 @@ namespace NX10
 
         public ModelDefinition GetAdPropensityModel(string name = null, string version = null)
         {
-            return GetModel(name, version);
+            return GetModel(name, version, logWarnings: true);
         }
 
-        private ModelDefinition GetModel(string name = null, string version = null)
+        public ModelDefinition PeekAdPropensityModel(string name = null, string version = null)
+        {
+            return GetModel(name, version, logWarnings: false);
+        }
+
+        private ModelDefinition GetModel(string name = null, string version = null, bool logWarnings = true)
         {
             if (_ad_propensity_models == null || _ad_propensity_models.Count == 0)
             {
-                Debug.LogWarning("[NX10] No adPropensity models available in session.");
+                if (logWarnings)
+                {
+                    Debug.LogWarning("[NX10] No adPropensity models available in session.");
+                }
                 return null;
             }
 
@@ -167,7 +190,7 @@ namespace NX10
                 ModelDefinition firstModel = _ad_propensity_models.FirstOrDefault(
                     e => e != null && !string.IsNullOrWhiteSpace(e.downloadUrl));
 
-                if (firstModel == null)
+                if (firstModel == null && logWarnings)
                 {
                     Debug.LogWarning("[NX10] No valid adPropensity model with a downloadUrl found in session.");
                 }
@@ -180,7 +203,7 @@ namespace NX10
                      e.name == name &&
                      (string.IsNullOrWhiteSpace(version) || e.version == version));
 
-            if (model == null)
+            if (model == null && logWarnings)
             {
                 Debug.LogWarning($"[NX10] Model '{name}' (version '{version ?? "any"}') not found in session.");
             }
@@ -194,6 +217,7 @@ namespace NX10
             _endpoints.Clear();
             _ad_propensity_models.Clear();
             _metrics.Clear();
+            MetricsLastUpdatedUtc = null;
         }
     }
 }

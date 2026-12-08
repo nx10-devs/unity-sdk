@@ -30,6 +30,15 @@ namespace NX10
     public class NX10TelemetryManager : MonoBehaviour
     {
         public const double MacroFeatureInactivityThresholdSeconds = 300.0;
+        public const double RecentEventAddWindowSeconds = 60.0;
+
+        private static readonly HashSet<string> _hardCurrencyNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            NX10SchemaKeys.HardCurrencies.Gold,
+            NX10SchemaKeys.HardCurrencies.Diamonds,
+            NX10SchemaKeys.HardCurrencies.Gems,
+            NX10SchemaKeys.HardCurrencies.Rubies,
+        };
 
         public NativeGyro nativeGyro { get; private set; }
         public NativeScale nativeScale { get; private set; }
@@ -46,9 +55,12 @@ namespace NX10
         private float timer = 0.0f;
 
         public int SessionEventAddCount { get; private set; }
+        public int SessionIapConvertedCount { get; private set; }
+        public int SessionSoftCurrencySpendCount { get; private set; }
         public DateTime? TimeOfLastInterstitial { get; private set; }
         public DateTime? LastTelemetryActiveUtc => _lastTelemetryActiveUtc;
 
+        private readonly Queue<DateTime> _eventAddTimestampsUtc = new Queue<DateTime>();
         private DateTime? _lastTelemetryActiveUtc;
         private bool _pauseManagedExternally;
 
@@ -191,7 +203,9 @@ namespace NX10
                 onInactivityThresholdExceeded?.Invoke();
             }
 
-            _lastTelemetryActiveUtc = NX10SystemClock.UtcNow;
+            DateTime nowUtc = NX10SystemClock.UtcNow;
+            _lastTelemetryActiveUtc = nowUtc;
+            PruneExpiredEventAddTimestamps(nowUtc);
 
             UpdateTelemetryCollectionWindow();
 
@@ -312,7 +326,10 @@ namespace NX10
         public void OnSessionStarted()
         {
             SessionEventAddCount = 0;
+            SessionIapConvertedCount = 0;
+            SessionSoftCurrencySpendCount = 0;
             TimeOfLastInterstitial = null;
+            _eventAddTimestampsUtc.Clear();
             _lastTelemetryActiveUtc = NX10SystemClock.UtcNow;
         }
 
@@ -327,7 +344,10 @@ namespace NX10
         public void ResetDeploymentSessionFeatures()
         {
             SessionEventAddCount = 0;
+            SessionIapConvertedCount = 0;
+            SessionSoftCurrencySpendCount = 0;
             TimeOfLastInterstitial = null;
+            _eventAddTimestampsUtc.Clear();
             _lastTelemetryActiveUtc = NX10SystemClock.UtcNow;
 
             if (currentInferenceWindow != null)
@@ -373,23 +393,129 @@ namespace NX10
             }
         }
 
-        public void RecordEvent(string eventName, Dictionary<string, object> eventData)
+        public void RecordEvent(string eventName, Dictionary<string, object> eventData, string outcome = null)
         {
             if (!string.IsNullOrEmpty(eventName))
             {
+                DateTime nowUtc = NX10SystemClock.UtcNow;
+
                 if (eventName == NX10SchemaKeys.Events.AdStarted &&
                     eventData != null &&
                     eventData.TryGetValue(NX10SchemaKeys.Metadata.Type, out object type) &&
                     type != null &&
                     string.Equals(type.ToString(), NX10SchemaKeys.AdTypes.Interstitial, StringComparison.OrdinalIgnoreCase))
                 {
-                    TimeOfLastInterstitial = NX10SystemClock.UtcNow;
+                    TimeOfLastInterstitial = nowUtc;
+                }
+
+                if (string.Equals(eventName, NX10SchemaKeys.Events.InAppPurchase, StringComparison.Ordinal) &&
+                    string.Equals(outcome, nameof(NX10Manager.Outcome.Converted), StringComparison.OrdinalIgnoreCase))
+                {
+                    SessionIapConvertedCount++;
+                }
+                else if (string.Equals(eventName, NX10SchemaKeys.Events.VirtualCurrencySpent, StringComparison.Ordinal) &&
+                         !IsHardCurrencyEvent(eventData))
+                {
+                    SessionSoftCurrencySpendCount++;
                 }
 
                 SessionEventAddCount++;
+                PruneExpiredEventAddTimestamps(nowUtc);
+                _eventAddTimestampsUtc.Enqueue(nowUtc);
             }
 
             currentInferenceWindow?.RecordEvent(eventName, eventData);
+        }
+
+        internal static bool IsHardCurrencyEvent(Dictionary<string, object> eventData)
+        {
+            if (eventData == null || eventData.Count == 0)
+                return false;
+
+            if (TryGetMetadataValueIgnoreCase(eventData, NX10SchemaKeys.Metadata.IsHardCurrency, out object explicitFlag) &&
+                explicitFlag != null)
+            {
+                if (explicitFlag is bool boolFlag)
+                    return boolFlag;
+                if (explicitFlag is string strFlag && bool.TryParse(strFlag.Trim(), out bool parsedBool))
+                    return parsedBool;
+                if (explicitFlag is sbyte || explicitFlag is byte || explicitFlag is short ||
+                    explicitFlag is ushort || explicitFlag is int || explicitFlag is uint ||
+                    explicitFlag is long || explicitFlag is ulong)
+                {
+                    return Convert.ToInt64(explicitFlag) != 0L;
+                }
+            }
+
+            string currencyToken = null;
+            if (TryGetMetadataValueIgnoreCase(eventData, NX10SchemaKeys.Metadata.Currency, out object currencyObj) &&
+                currencyObj != null)
+            {
+                currencyToken = currencyObj.ToString()?.Trim();
+            }
+
+            if (string.IsNullOrEmpty(currencyToken) &&
+                TryGetMetadataValueIgnoreCase(eventData, NX10SchemaKeys.Metadata.Type, out object typeObj) &&
+                typeObj != null)
+            {
+                currencyToken = typeObj.ToString()?.Trim();
+            }
+
+            if (string.IsNullOrEmpty(currencyToken))
+            {
+                currencyToken = "soft";
+            }
+
+            return _hardCurrencyNames.Contains(currencyToken);
+        }
+
+        private static bool TryGetMetadataValueIgnoreCase(Dictionary<string, object> dict, string key, out object value)
+        {
+            if (dict.TryGetValue(key, out value))
+                return true;
+
+            foreach (var kvp in dict)
+            {
+                if (string.Equals(kvp.Key, key, StringComparison.OrdinalIgnoreCase))
+                {
+                    value = kvp.Value;
+                    return true;
+                }
+            }
+
+            value = null;
+            return false;
+        }
+
+        public int GetRecentEventAddCount(DateTime nowUtc, double windowSeconds = RecentEventAddWindowSeconds)
+        {
+            if (windowSeconds < 0.0)
+                return 0;
+
+            PruneExpiredEventAddTimestamps(nowUtc);
+
+            if (windowSeconds >= RecentEventAddWindowSeconds)
+                return _eventAddTimestampsUtc.Count;
+
+            int count = 0;
+            foreach (DateTime timestampUtc in _eventAddTimestampsUtc)
+            {
+                if ((nowUtc - timestampUtc).TotalSeconds <= windowSeconds)
+                {
+                    count++;
+                }
+            }
+
+            return count;
+        }
+
+        private void PruneExpiredEventAddTimestamps(DateTime nowUtc)
+        {
+            while (_eventAddTimestampsUtc.Count > 0 &&
+                   (nowUtc - _eventAddTimestampsUtc.Peek()).TotalSeconds > RecentEventAddWindowSeconds)
+            {
+                _eventAddTimestampsUtc.Dequeue();
+            }
         }
 
         public void RecordAttribute(string attributeKey)
