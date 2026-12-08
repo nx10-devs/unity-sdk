@@ -449,19 +449,18 @@ namespace NX10
             return new Tensor<float>(new TensorShape(1), tensorArray);
         }
 
+        internal float GetIsIosValue()
+        {
+#if UNITY_IOS
+            return 1.0f;
+#else
+            return 0.0f;
+#endif
+        }
+
         private Tensor<float> GetIsIosTensor()
         {
-            float isIos = 0.0f;
-#if UNITY_IOS
-            isIos = 1.0f;
-#endif
-
-            float[] tensorArray = new float[1]
-            {
-                isIos
-            };
-
-            return new Tensor<float>(new TensorShape(1), tensorArray);
+            return CreateScalarTensor(GetIsIosValue());
         }
 
         private Tensor<float> GetAccelTensor(double snapshotMs)

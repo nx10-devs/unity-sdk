@@ -81,6 +81,8 @@ namespace NX10
             telemetryManager != null ? telemetryManager.SessionIapConvertedCount : 0;
         public int LocalSoftCurrencySpendCount =>
             telemetryManager != null ? telemetryManager.SessionSoftCurrencySpendCount : 0;
+        public float LocalIsIos =>
+            inferenceManager != null ? inferenceManager.GetIsIosValue() : 0f;
         public DateTime? LastInterstitialUtc =>
             telemetryManager?.CurrentInferenceWindow != null
                 ? telemetryManager.CurrentInferenceWindow.timeOfLastInterstitial
