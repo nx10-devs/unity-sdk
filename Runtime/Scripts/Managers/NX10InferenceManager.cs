@@ -49,6 +49,9 @@ namespace NX10
         public NX10InferenceModelService Service { get; private set; }
         public bool IsReady => Service != null && Service.IsReady;
 
+        private readonly List<NX10InferenceInputSummary> _lastUsedInputs = new List<NX10InferenceInputSummary>();
+        public IReadOnlyList<NX10InferenceInputSummary> LastUsedInputs => _lastUsedInputs;
+
         private CancellationTokenSource _cts;
 
         private Coroutine _activeInferenceRoutine;
@@ -125,6 +128,7 @@ namespace NX10
         {
             if (!IsReady)
             {
+                _lastUsedInputs.Clear();
                 Debug.LogWarning("[NX10] Cannot start inference: Model is not ready.", this);
                 onResult?.Invoke(null);
                 return;
@@ -141,7 +145,8 @@ namespace NX10
                 ? inferenceWindow.PruneAndCaptureTimestampMs()
                 : 0.0;
 
-            Dictionary<string, Tensor> tensors = BuildInputTensors(snapshotMs, Service?.ModelInputNameSet);
+            var preparedSummaries = new Dictionary<string, NX10InferenceInputSummary>(16, StringComparer.Ordinal);
+            Dictionary<string, Tensor> tensors = BuildInputTensors(snapshotMs, Service?.ModelInputNameSet, preparedSummaries);
 
             //LogInferenceInputsToFile(tensors);
 
@@ -150,6 +155,7 @@ namespace NX10
                     results =>
                     {
                         _activeInferenceRoutine = null;
+                        RecordLastUsedInputs(preparedSummaries);
                         onResult?.Invoke(results);
 
                         foreach (var tensor in tensors.Values)
@@ -163,50 +169,115 @@ namespace NX10
             );
         }
 
-        internal Dictionary<string, Tensor> BuildInputTensors(double snapshotMs, ISet<string> requiredInputs = null)
+        private void RecordLastUsedInputs(Dictionary<string, NX10InferenceInputSummary> preparedSummaries)
+        {
+            _lastUsedInputs.Clear();
+            if (preparedSummaries == null || preparedSummaries.Count == 0)
+                return;
+
+            IReadOnlyList<string> boundNames = Service?.LastBoundInputNames;
+            if (boundNames != null && boundNames.Count > 0)
+            {
+                for (int i = 0; i < boundNames.Count; i++)
+                {
+                    string name = boundNames[i];
+                    if (preparedSummaries.TryGetValue(name, out NX10InferenceInputSummary summary))
+                    {
+                        _lastUsedInputs.Add(summary);
+                    }
+                }
+            }
+            else
+            {
+                foreach (var kvp in preparedSummaries)
+                {
+                    _lastUsedInputs.Add(kvp.Value);
+                }
+            }
+        }
+
+        internal void ClearLastUsedInputs()
+        {
+            _lastUsedInputs.Clear();
+        }
+
+        internal Dictionary<string, Tensor> BuildInputTensors(
+            double snapshotMs,
+            ISet<string> requiredInputs = null,
+            Dictionary<string, NX10InferenceInputSummary> summaries = null)
         {
             DateTime nowUtc = NX10SystemClock.UtcNow;
             var tensors = new Dictionary<string, Tensor>(16);
 
             if (ShouldIncludeInput(requiredInputs, "acc_raw"))
-                tensors["acc_raw"] = GetAccelTensor(snapshotMs);
+                AddArrayTensor(tensors, summaries, "acc_raw", GetAccelArray(snapshotMs));
             if (ShouldIncludeInput(requiredInputs, "gyro_raw"))
-                tensors["gyro_raw"] = GetGyroTensor(snapshotMs);
+                AddArrayTensor(tensors, summaries, "gyro_raw", GetGyroArray(snapshotMs));
             if (ShouldIncludeInput(requiredInputs, "touch_raw"))
-                tensors["touch_raw"] = GetTouchTensor(snapshotMs);
+                AddArrayTensor(tensors, summaries, "touch_raw", GetTouchArray(snapshotMs));
             if (ShouldIncludeInput(requiredInputs, "mag_raw"))
-                tensors["mag_raw"] = GetMagTensor(snapshotMs);
+                AddArrayTensor(tensors, summaries, "mag_raw", GetMagArray(snapshotMs));
             if (ShouldIncludeInput(requiredInputs, "prior_interstitial_count"))
-                tensors["prior_interstitial_count"] = GetPriorInterstitialTensor();
+                AddScalarTensor(tensors, summaries, "prior_interstitial_count", GetPriorInterstitialValue());
             if (ShouldIncludeInput(requiredInputs, "prior_interstitial_quit_count"))
-                tensors["prior_interstitial_quit_count"] = GetPriorInterstitialQuitTensor();
+                AddScalarTensor(tensors, summaries, "prior_interstitial_quit_count", GetPriorInterstitialQuitValue());
             if (ShouldIncludeInput(requiredInputs, "prior_sessions_count"))
-                tensors["prior_sessions_count"] = GetPriorSessionsTensor();
+                AddScalarTensor(tensors, summaries, "prior_sessions_count", GetPriorSessionsValue());
             if (ShouldIncludeInput(requiredInputs, "historical_median_active_seconds"))
-                tensors["historical_median_active_seconds"] = GetHistoricalMedianActiveSecondsTensor();
+                AddScalarTensor(tensors, summaries, "historical_median_active_seconds", GetHistoricalMedianActiveSecondsValue());
             if (ShouldIncludeInput(requiredInputs, "seconds_since_previous_interstitial"))
-                tensors["seconds_since_previous_interstitial"] = GetTimeSincePrevIntTensor(nowUtc);
+                AddScalarTensor(tensors, summaries, "seconds_since_previous_interstitial", GetTimeSincePrevIntValue(nowUtc));
             if (ShouldIncludeInput(requiredInputs, "current_session_event_add_prior_count"))
-                tensors["current_session_event_add_prior_count"] = GetCurrentSessionEventAddPriorCountTensor();
+                AddScalarTensor(tensors, summaries, "current_session_event_add_prior_count", GetCurrentSessionEventAddPriorCount());
             if (ShouldIncludeInput(requiredInputs, "recent_60s_event_add_count"))
-                tensors["recent_60s_event_add_count"] = GetRecent60sEventAddCountTensor(nowUtc);
+                AddScalarTensor(tensors, summaries, "recent_60s_event_add_count", ComputeRecent60sEventAddCount(nowUtc));
             if (ShouldIncludeInput(requiredInputs, "curr_session_iap_converted_prior"))
-                tensors["curr_session_iap_converted_prior"] = GetCurrentSessionIapConvertedPriorTensor();
+                AddScalarTensor(tensors, summaries, "curr_session_iap_converted_prior", GetCurrentSessionIapConvertedPriorValue());
             if (ShouldIncludeInput(requiredInputs, "curr_session_soft_currency_spend_prior"))
-                tensors["curr_session_soft_currency_spend_prior"] = GetCurrentSessionSoftCurrencySpendPriorTensor();
+                AddScalarTensor(tensors, summaries, "curr_session_soft_currency_spend_prior", GetCurrentSessionSoftCurrencySpendPriorValue());
             if (ShouldIncludeInput(requiredInputs, "elapsed_session_seconds"))
-                tensors["elapsed_session_seconds"] = GetSessionTimeSecondsTensor(nowUtc);
+                AddScalarTensor(tensors, summaries, "elapsed_session_seconds", GetSessionTimeSecondsValue(nowUtc));
             if (ShouldIncludeInput(requiredInputs, "historical_median_event_add_per_active_minute"))
-                tensors["historical_median_event_add_per_active_minute"] = GetHistoricalMedianEventAddPerMinTensor();
+                AddScalarTensor(tensors, summaries, "historical_median_event_add_per_active_minute", GetHistoricalMedianEventAddPerMinValue());
             if (ShouldIncludeInput(requiredInputs, "is_ios"))
-                tensors["is_ios"] = GetIsIosTensor();
+                AddScalarTensor(tensors, summaries, "is_ios", GetIsIosValue());
 
-            PopulateDynamicCloudMetricTensors(tensors, requiredInputs);
+            PopulateDynamicCloudMetricTensors(tensors, requiredInputs, summaries);
 
             return tensors;
         }
 
-        private void PopulateDynamicCloudMetricTensors(Dictionary<string, Tensor> tensors, ISet<string> requiredInputs)
+        private static void AddScalarTensor(
+            Dictionary<string, Tensor> tensors,
+            Dictionary<string, NX10InferenceInputSummary> summaries,
+            string name,
+            float value)
+        {
+            tensors[name] = CreateScalarTensor(value);
+            if (summaries != null)
+            {
+                summaries[name] = new NX10InferenceInputSummary(name, 1, value);
+            }
+        }
+
+        private static void AddArrayTensor(
+            Dictionary<string, Tensor> tensors,
+            Dictionary<string, NX10InferenceInputSummary> summaries,
+            string name,
+            float[] values)
+        {
+            tensors[name] = new Tensor<float>(new TensorShape(values.Length), values);
+            if (summaries != null)
+            {
+                float? scalar = values.Length == 1 ? (float?)values[0] : null;
+                summaries[name] = new NX10InferenceInputSummary(name, values.Length, scalar);
+            }
+        }
+
+        private void PopulateDynamicCloudMetricTensors(
+            Dictionary<string, Tensor> tensors,
+            ISet<string> requiredInputs,
+            Dictionary<string, NX10InferenceInputSummary> summaries = null)
         {
             if (currentSession == null)
                 return;
@@ -220,12 +291,12 @@ namespace NX10
 
                     if (TryResolveCloudMetric(requiredInput, out float metricValue))
                     {
-                        tensors[requiredInput] = CreateScalarTensor(metricValue);
+                        AddScalarTensor(tensors, summaries, requiredInput, metricValue);
                     }
                     else
                     {
                         Debug.LogWarning($"[NX10] Cloud metric '{requiredInput}' not found in session; defaulting to 0.");
-                        tensors[requiredInput] = CreateScalarTensor(0f);
+                        AddScalarTensor(tensors, summaries, requiredInput, 0f);
                     }
                 }
             }
@@ -239,7 +310,7 @@ namespace NX10
                     string tensorName = kvp.Key.IndexOf('-') >= 0 ? kvp.Key.Replace('-', '_') : kvp.Key;
                     if (!tensors.ContainsKey(tensorName))
                     {
-                        tensors[tensorName] = CreateScalarTensor(kvp.Value);
+                        AddScalarTensor(tensors, summaries, tensorName, kvp.Value);
                     }
                 }
             }
@@ -305,60 +376,20 @@ namespace NX10
             return snapshot;
         }
 
-        private Tensor<float> GetHistoricalMedianEventAddPerMinTensor()
-        {
-            float value = currentSession != null ? currentSession.GetMetric(historicalMedianEventAddPerMinKey) : 0f;
-            float[] tensorArray = new float[1]
-            {
-                value
-            };
+        private float GetHistoricalMedianEventAddPerMinValue() =>
+            currentSession != null ? currentSession.GetMetric(historicalMedianEventAddPerMinKey) : 0f;
 
-            return new Tensor<float>(new TensorShape(1), tensorArray);
-        }
+        private float GetHistoricalMedianActiveSecondsValue() =>
+            currentSession != null ? currentSession.GetMetric(historicalMedianActiveSecondsKey) : 0f;
 
-        private Tensor<float> GetHistoricalMedianActiveSecondsTensor()
-        {
-            float value = currentSession != null ? currentSession.GetMetric(historicalMedianActiveSecondsKey) : 0f;
-            float[] tensorArray = new float[1]
-            {
-                value
-            };
+        private float GetPriorInterstitialValue() =>
+            currentSession != null ? currentSession.GetMetric(interstitalCountKey) : 0f;
 
-            return new Tensor<float>(new TensorShape(1), tensorArray);
-        }
+        private float GetPriorInterstitialQuitValue() =>
+            currentSession != null ? currentSession.GetMetric(interstitalQuitCountKey) : 0f;
 
-        private Tensor<float> GetPriorInterstitialTensor()
-        {
-            float priorInterstitialCount = currentSession != null ? currentSession.GetMetric(interstitalCountKey) : 0f;
-            float[] tensorArray = new float[1]
-            {
-                priorInterstitialCount
-            };
-
-            return new Tensor<float>(new TensorShape(1), tensorArray);
-        }
-
-        private Tensor<float> GetPriorInterstitialQuitTensor()
-        {
-            float priorInterstitialQuitCount = currentSession != null ? currentSession.GetMetric(interstitalQuitCountKey) : 0f;
-            float[] tensorArray = new float[1]
-            {
-                priorInterstitialQuitCount
-            };
-
-            return new Tensor<float>(new TensorShape(1), tensorArray);
-        }
-
-        private Tensor<float> GetPriorSessionsTensor()
-        {
-            float priorSessionsCount = currentSession != null ? currentSession.GetMetric(completedSessionCountKey) : 0f;
-            float[] tensorArray = new float[1]
-            {
-                priorSessionsCount
-            };
-
-            return new Tensor<float>(new TensorShape(1), tensorArray);
-        }
+        private float GetPriorSessionsValue() =>
+            currentSession != null ? currentSession.GetMetric(completedSessionCountKey) : 0f;
 
         internal int GetCurrentSessionEventAddPriorCount()
         {
@@ -380,43 +411,13 @@ namespace NX10
                 : 0;
         }
 
-        private Tensor<float> GetCurrentSessionEventAddPriorCountTensor()
-        {
-            float currentSessionEventAddPriorCount = GetCurrentSessionEventAddPriorCount();
+        private float GetCurrentSessionIapConvertedPriorValue() =>
+            _telemetryManager != null ? _telemetryManager.SessionIapConvertedCount : 0f;
 
-            float[] tensorArray = new float[1]
-            {
-                currentSessionEventAddPriorCount
-            };
+        private float GetCurrentSessionSoftCurrencySpendPriorValue() =>
+            _telemetryManager != null ? _telemetryManager.SessionSoftCurrencySpendCount : 0f;
 
-            return new Tensor<float>(new TensorShape(1), tensorArray);
-        }
-
-        private Tensor<float> GetRecent60sEventAddCountTensor(DateTime nowUtc)
-        {
-            float recent60sEventAddCount = ComputeRecent60sEventAddCount(nowUtc);
-
-            float[] tensorArray = new float[1]
-            {
-                recent60sEventAddCount
-            };
-
-            return new Tensor<float>(new TensorShape(1), tensorArray);
-        }
-
-        private Tensor<float> GetCurrentSessionIapConvertedPriorTensor()
-        {
-            float count = _telemetryManager != null ? _telemetryManager.SessionIapConvertedCount : 0;
-            return CreateScalarTensor(count);
-        }
-
-        private Tensor<float> GetCurrentSessionSoftCurrencySpendPriorTensor()
-        {
-            float count = _telemetryManager != null ? _telemetryManager.SessionSoftCurrencySpendCount : 0;
-            return CreateScalarTensor(count);
-        }
-
-        private Tensor<float> GetTimeSincePrevIntTensor(DateTime nowUtc)
+        private float GetTimeSincePrevIntValue(DateTime nowUtc)
         {
             DateTime? lastInterstitial = inferenceWindow != null
                 ? inferenceWindow.timeOfLastInterstitial
@@ -425,28 +426,16 @@ namespace NX10
             if (lastInterstitial != null)
             {
                 TimeSpan spanSinceLastInt = nowUtc - lastInterstitial.Value;
-                float[] tensorArray = new float[1]
-                {
-                    Mathf.Max(0f, (float)spanSinceLastInt.TotalSeconds)
-                };
-
-                return new Tensor<float>(new TensorShape(1), tensorArray);
+                return Mathf.Max(0f, (float)spanSinceLastInt.TotalSeconds);
             }
 
-            float[] fallbackArray = new float[1];
-            fallbackArray[0] = -1;
-            return new Tensor<float>(new TensorShape(1), fallbackArray);
+            return -1f;
         }
 
-        private Tensor<float> GetSessionTimeSecondsTensor(DateTime nowUtc)
+        private float GetSessionTimeSecondsValue(DateTime nowUtc)
         {
             TimeSpan sessionSpan = nowUtc - sessionStartTime;
-            float[] tensorArray = new float[1]
-            {
-                Mathf.Max(0f, (float)sessionSpan.TotalSeconds)
-            };
-
-            return new Tensor<float>(new TensorShape(1), tensorArray);
+            return Mathf.Max(0f, (float)sessionSpan.TotalSeconds);
         }
 
         internal float GetIsIosValue()
@@ -458,46 +447,17 @@ namespace NX10
 #endif
         }
 
-        private Tensor<float> GetIsIosTensor()
-        {
-            return CreateScalarTensor(GetIsIosValue());
-        }
+        private float[] GetAccelArray(double snapshotMs) =>
+            inferenceWindow != null ? inferenceWindow.BuildAccelTensorData(snapshotMs) : new float[5];
 
-        private Tensor<float> GetAccelTensor(double snapshotMs)
-        {
-            float[] flatAccel = inferenceWindow != null
-                ? inferenceWindow.BuildAccelTensorData(snapshotMs)
-                : new float[5];
+        private float[] GetGyroArray(double snapshotMs) =>
+            inferenceWindow != null ? inferenceWindow.BuildGyroTensorData(snapshotMs) : new float[5];
 
-            return new Tensor<float>(new TensorShape(flatAccel.Length), flatAccel);
-        }
+        private float[] GetMagArray(double snapshotMs) =>
+            inferenceWindow != null ? inferenceWindow.BuildMagTensorData(snapshotMs) : new float[5];
 
-        private Tensor<float> GetGyroTensor(double snapshotMs)
-        {
-            float[] flatGyro = inferenceWindow != null
-                ? inferenceWindow.BuildGyroTensorData(snapshotMs)
-                : new float[5];
-
-            return new Tensor<float>(new TensorShape(flatGyro.Length), flatGyro);
-        }
-
-        private Tensor<float> GetMagTensor(double snapshotMs)
-        {
-            float[] flatMag = inferenceWindow != null
-                ? inferenceWindow.BuildMagTensorData(snapshotMs)
-                : new float[5];
-
-            return new Tensor<float>(new TensorShape(flatMag.Length), flatMag);
-        }
-
-        private Tensor<float> GetTouchTensor(double snapshotMs)
-        {
-            float[] flatTouch = inferenceWindow != null
-                ? inferenceWindow.BuildTouchTensorData(snapshotMs)
-                : new float[7];
-
-            return new Tensor<float>(new TensorShape(flatTouch.Length), flatTouch);
-        }
+        private float[] GetTouchArray(double snapshotMs) =>
+            inferenceWindow != null ? inferenceWindow.BuildTouchTensorData(snapshotMs) : new float[7];
 
         /// <summary>
         /// Clears local disk cache for this service's cache directory.

@@ -604,6 +604,17 @@ namespace NX10.Tests
 
                 Assert.IsNotNull(prediction);
                 Assert.Greater(prediction.Length, 0);
+                Assert.Greater(_inference.LastUsedInputs.Count, 0);
+
+                var usedNames = new HashSet<string>(StringComparer.Ordinal);
+                foreach (NX10InferenceInputSummary summary in _inference.LastUsedInputs)
+                {
+                    usedNames.Add(summary.Name);
+                }
+
+                Assert.IsTrue(usedNames.Contains("seconds_since_previous_interstitial"));
+                Assert.IsFalse(usedNames.Contains("recent_60s_event_add_count"));
+                Assert.IsFalse(usedNames.Contains("curr_session_iap_converted_prior"));
             }
         }
 

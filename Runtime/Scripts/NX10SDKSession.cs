@@ -159,7 +159,7 @@ namespace NX10
             return GetModel(name, version)?.downloadUrl;
         }
 
-        public float GetAdPropensityThreshold(string name = null, string version = null, float defaultThreshold = 0f)
+        public float GetModelThreshold(string name = null, string version = null, float defaultThreshold = 0f)
         {
             return GetModel(name, version)?.modelThreshold ?? defaultThreshold;
         }

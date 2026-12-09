@@ -89,6 +89,10 @@ namespace NX10
                 : telemetryManager?.TimeOfLastInterstitial;
         public DateTime? DeploymentSessionStartTimeUtc =>
             inferenceManager != null ? (DateTime?)inferenceManager.DeploymentSessionStartTimeUtc : null;
+        public IReadOnlyList<NX10InferenceInputSummary> LastUsedInferenceInputs =>
+            inferenceManager != null
+                ? inferenceManager.LastUsedInputs
+                : Array.Empty<NX10InferenceInputSummary>();
 
         protected void Awake()
         {
@@ -319,6 +323,7 @@ namespace NX10
         {
             if (!IsSessionValid || networkingManager.CurrentSession == null)
             {
+                inferenceManager?.ClearLastUsedInputs();
                 shouldShowAd?.Invoke(false, null);
                 return;
             }
@@ -327,11 +332,32 @@ namespace NX10
 
             inferenceManager.RunInference((result =>
             {
-                float threshold = networkingManager.CurrentSession.GetAdPropensityThreshold(
+                float threshold = networkingManager.CurrentSession.GetModelThreshold(
                     inferenceManager.ModelNameOverride,
                     inferenceManager.ModelVersionOverride);
                 bool shouldShow = (result != null && result.Length > 0 && result[0] >= threshold);
                 shouldShowAd?.Invoke(shouldShow, result); 
+            }));
+        }
+
+        public void ShouldShowOffer(Action<bool, float[]> shouldShowOffer)
+        {
+            if (!IsSessionValid || networkingManager.CurrentSession == null)
+            {
+                inferenceManager?.ClearLastUsedInputs();
+                shouldShowOffer?.Invoke(false, null);
+                return;
+            }
+
+            CheckAndRefreshMacroFeaturesIfInactive();
+
+            inferenceManager.RunInference((result =>
+            {
+                float threshold = networkingManager.CurrentSession.GetModelThreshold(
+                    inferenceManager.ModelNameOverride,
+                    inferenceManager.ModelVersionOverride);
+                bool shouldShow = (result != null && result.Length > 0 && result[0] >= threshold);
+                shouldShowOffer?.Invoke(shouldShow, result);
             }));
         }
 
