@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 
-namespace NX10
+namespace NX10Legacy
 {
     public class NX10SDKSession
     {

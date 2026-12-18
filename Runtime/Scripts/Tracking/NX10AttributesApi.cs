@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 
-namespace NX10
+namespace NX10Legacy
 {
     /// <summary>
     /// Fluent batch builder for setting multiple NX10 attributes in a single network request.

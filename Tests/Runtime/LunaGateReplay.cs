@@ -5,7 +5,7 @@ using System.IO;
 using System.Text;
 using NUnit.Framework;
 
-namespace NX10.Tests
+namespace NX10Legacy.Tests
 {
     /// <summary>
     /// Runs a text file of samples and asks through a tracker, and writes what the tracker made of them.

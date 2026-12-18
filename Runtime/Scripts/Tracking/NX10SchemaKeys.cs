@@ -1,4 +1,4 @@
-namespace NX10
+namespace NX10Legacy
 {
     /// <summary>
     /// Canonical wire keys and preset values for NX10 SDK events and attributes.

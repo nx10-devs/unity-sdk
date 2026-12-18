@@ -3,7 +3,7 @@ using UnityEditor;
 using UnityEngine;
 using System.IO;
 
-namespace NX10
+namespace NX10Legacy
 {
     [InitializeOnLoad]
     public static class NX10ConfigInitialiser

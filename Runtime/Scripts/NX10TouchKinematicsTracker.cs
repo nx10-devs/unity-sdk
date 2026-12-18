@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using Newtonsoft.Json;
 
-namespace NX10
+namespace NX10Legacy
 {
     public readonly struct NX10TouchSampleInput
     {

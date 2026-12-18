@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using NUnit.Framework;
 
-namespace NX10.Tests
+namespace NX10Legacy.Tests
 {
     public class TouchKinematicsTrackerTests
     {

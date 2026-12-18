@@ -1,10 +1,10 @@
-using NX10;
+using NX10Legacy;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
 using UnityEngine;
 
-namespace NX10
+namespace NX10Legacy
 {
     public class NX10TelemetryCollectionWindow : IDisposable
     {

@@ -9,7 +9,7 @@ using Unity.InferenceEngine;
 using UnityEngine;
 using UnityEngine.Events;
 
-namespace NX10
+namespace NX10Legacy
 {
     public class NX10InferenceManager : MonoBehaviour
     {

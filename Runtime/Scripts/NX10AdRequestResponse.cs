@@ -1,6 +1,6 @@
 using UnityEngine;
 
-namespace NX10
+namespace NX10Legacy
 {
     public class NX10AdRequestResponse
     {

@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 
-namespace NX10
+namespace NX10Legacy
 {
     /// <summary>
     /// Stateful handle returned when an ad starts. Call <see cref="Finish"/> when the ad closes

@@ -2,7 +2,7 @@ using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
 
-namespace NX10
+namespace NX10Legacy
 {
     [Serializable]
     public class NX10SessionStartPayload

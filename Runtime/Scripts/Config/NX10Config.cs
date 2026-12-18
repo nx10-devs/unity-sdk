@@ -1,7 +1,7 @@
 using TMPro;
 using UnityEngine;
 
-namespace NX10
+namespace NX10Legacy
 {
     public enum KeyType { Staging, Production }
     public class NX10Config : ScriptableObject

@@ -1,7 +1,7 @@
 using System;
 using UnityEngine;
 
-namespace NX10
+namespace NX10Legacy
 {
     /// <summary>
     /// Strongly-typed view identifier for the "view" attribute, with presets and a custom escape hatch.

@@ -1,5 +1,5 @@
 
-namespace NX10
+namespace NX10Legacy
 {
     #region Input Events
     public interface IInputEvent

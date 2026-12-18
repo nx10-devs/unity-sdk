@@ -9,7 +9,7 @@ using Unity.InferenceEngine;
 using UnityEngine;
 using UnityEngine.Networking;
 
-namespace NX10
+namespace NX10Legacy
 {
     public readonly struct NX10InferenceInputSummary
     {
