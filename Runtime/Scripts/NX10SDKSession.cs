@@ -14,6 +14,7 @@ namespace NX10
 
         private List<EndpointInfo> _endpoints = new List<EndpointInfo>();
         private List<ModelDefinition> _ad_propensity_models = new List<ModelDefinition>();
+        private List<ModelDefinition> _purchase_propensity_models = new List<ModelDefinition>();
         private Dictionary<string, float> _metrics = new Dictionary<string, float>();
 
         public int? gyroFrequencyHz { get; private set; }
@@ -45,6 +46,7 @@ namespace NX10
 
             _endpoints = data.endpoints ?? new List<EndpointInfo>();
             _ad_propensity_models = data.models?.adPropensity ?? new List<ModelDefinition>();
+            _purchase_propensity_models = data.models?.purchasePropensity ?? new List<ModelDefinition>();
 
             if (data.deviceConfig != null)
             {
@@ -174,38 +176,66 @@ namespace NX10
             return GetModel(name, version, logWarnings: false);
         }
 
+        internal static ModelDefinition ResolveModel(
+            IReadOnlyList<ModelDefinition> adModels,
+            IReadOnlyList<ModelDefinition> purchaseModels,
+            string name = null,
+            string version = null)
+        {
+            ModelDefinition match = FindModelInList(adModels, name, version);
+            if (match != null)
+            {
+                return match;
+            }
+
+            return FindModelInList(purchaseModels, name, version);
+        }
+
+        private static ModelDefinition FindModelInList(
+            IReadOnlyList<ModelDefinition> models,
+            string name,
+            string version)
+        {
+            if (models == null || models.Count == 0)
+                return null;
+
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                return models.FirstOrDefault(e => e != null && !string.IsNullOrWhiteSpace(e.downloadUrl));
+            }
+
+            return models.FirstOrDefault(
+                e => e != null &&
+                     e.name == name &&
+                     (string.IsNullOrWhiteSpace(version) || e.version == version));
+        }
+
         private ModelDefinition GetModel(string name = null, string version = null, bool logWarnings = true)
         {
-            if (_ad_propensity_models == null || _ad_propensity_models.Count == 0)
+            bool hasAdModels = _ad_propensity_models != null && _ad_propensity_models.Count > 0;
+            bool hasPurchaseModels = _purchase_propensity_models != null && _purchase_propensity_models.Count > 0;
+
+            if (!hasAdModels && !hasPurchaseModels)
             {
                 if (logWarnings)
                 {
-                    Debug.LogWarning("[NX10] No adPropensity models available in session.");
+                    Debug.LogWarning("[NX10] No inference models available in session.");
                 }
                 return null;
             }
 
-            if (string.IsNullOrWhiteSpace(name))
-            {
-                ModelDefinition firstModel = _ad_propensity_models.FirstOrDefault(
-                    e => e != null && !string.IsNullOrWhiteSpace(e.downloadUrl));
-
-                if (firstModel == null && logWarnings)
-                {
-                    Debug.LogWarning("[NX10] No valid adPropensity model with a downloadUrl found in session.");
-                }
-
-                return firstModel;
-            }
-
-            ModelDefinition model = _ad_propensity_models.FirstOrDefault(
-                e => e != null &&
-                     e.name == name &&
-                     (string.IsNullOrWhiteSpace(version) || e.version == version));
+            ModelDefinition model = ResolveModel(_ad_propensity_models, _purchase_propensity_models, name, version);
 
             if (model == null && logWarnings)
             {
-                Debug.LogWarning($"[NX10] Model '{name}' (version '{version ?? "any"}') not found in session.");
+                if (string.IsNullOrWhiteSpace(name))
+                {
+                    Debug.LogWarning("[NX10] No valid inference model with a downloadUrl found in session.");
+                }
+                else
+                {
+                    Debug.LogWarning($"[NX10] Model '{name}' (version '{version ?? "any"}') not found in session.");
+                }
             }
 
             return model;
@@ -216,6 +246,7 @@ namespace NX10
             Token = null;
             _endpoints.Clear();
             _ad_propensity_models.Clear();
+            _purchase_propensity_models.Clear();
             _metrics.Clear();
             MetricsLastUpdatedUtc = null;
         }

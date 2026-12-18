@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
 using System.Runtime.CompilerServices;
 using UnityEngine;
 
@@ -61,6 +62,8 @@ namespace NX10
         public DateTime? LastTelemetryActiveUtc => _lastTelemetryActiveUtc;
 
         private readonly Queue<DateTime> _eventAddTimestampsUtc = new Queue<DateTime>();
+        private readonly List<NX10TouchSampleInput> _touchSampleBuffer = new List<NX10TouchSampleInput>(8);
+        private NX10TouchKinematicsTracker _touchKinematics;
         private DateTime? _lastTelemetryActiveUtc;
         private bool _pauseManagedExternally;
 
@@ -107,6 +110,9 @@ namespace NX10
             nativeScale = GetComponent<NativeScale>();
             nativeTouch = GetComponent<NativeTouch>();
 
+            string baselinePath = Path.Combine(Application.persistentDataPath, "TouchKinematics", "baseline_v1.json");
+            _touchKinematics = new NX10TouchKinematicsTracker(baselinePath);
+
 #if ENABLE_INPUT_SYSTEM
             if (Gyroscope.current != null)
                 InputSystem.EnableDevice(Gyroscope.current);
@@ -151,6 +157,7 @@ namespace NX10
 
         private void OnDestroy()
         {
+            _touchKinematics?.SaveBaseline();
             StopSensorWorkers();
         }
 
@@ -181,6 +188,8 @@ namespace NX10
 
             if (pauseStatus)
             {
+                _touchKinematics?.ClearActiveGestures();
+                _touchKinematics?.SaveBaseline();
                 StopSensorWorkers();
                 EndTelemetryCollectionWindow();
                 _lastTelemetryActiveUtc = NX10SystemClock.UtcNow;
@@ -206,6 +215,7 @@ namespace NX10
             DateTime nowUtc = NX10SystemClock.UtcNow;
             _lastTelemetryActiveUtc = nowUtc;
             PruneExpiredEventAddTimestamps(nowUtc);
+            _touchKinematics?.AdvanceActiveTime(Math.Min(Time.unscaledDeltaTime, 1.0f));
 
             UpdateTelemetryCollectionWindow();
 
@@ -330,6 +340,7 @@ namespace NX10
             SessionSoftCurrencySpendCount = 0;
             TimeOfLastInterstitial = null;
             _eventAddTimestampsUtc.Clear();
+            _touchKinematics?.ResetSessionState();
             _lastTelemetryActiveUtc = NX10SystemClock.UtcNow;
         }
 
@@ -348,6 +359,7 @@ namespace NX10
             SessionSoftCurrencySpendCount = 0;
             TimeOfLastInterstitial = null;
             _eventAddTimestampsUtc.Clear();
+            _touchKinematics?.ResetSessionState();
             _lastTelemetryActiveUtc = NX10SystemClock.UtcNow;
 
             if (currentInferenceWindow != null)
@@ -382,6 +394,8 @@ namespace NX10
             }
             else
             {
+                _touchKinematics?.ClearActiveGestures();
+                _touchKinematics?.SaveBaseline();
                 StopSensorWorkers();
                 EndTelemetryCollectionWindow();
                 EndTelemetryInferenceWindow();
@@ -667,9 +681,42 @@ namespace NX10
             currentInferenceWindow?.RecordMag(rawMag);
         }
 
+        public NX10TouchKinematicsSnapshot GetTouchKinematicsSnapshot(DateTime nowUtc)
+        {
+            return _touchKinematics != null ? _touchKinematics.GetSnapshot(nowUtc) : default;
+        }
+
+        internal void SetTouchKinematicsForTesting(NX10TouchKinematicsTracker tracker)
+        {
+            _touchKinematics = tracker;
+        }
+
+        internal void RecordTouchKinematicsPoll(IList<NativeTouch.TouchObject> touches, DateTime nowUtc)
+        {
+            if (_touchKinematics == null)
+                return;
+
+            _touchSampleBuffer.Clear();
+            if (touches != null)
+            {
+                for (int i = 0; i < touches.Count; i++)
+                {
+                    NativeTouch.TouchObject t = touches[i];
+                    _touchSampleBuffer.Add(new NX10TouchSampleInput(t.touchId, t.touchType, t.touchRadius));
+                }
+            }
+
+            _touchKinematics.ProcessTouchPoll(_touchSampleBuffer, nowUtc);
+        }
+
         private void CollectTouchDataV2()
         {
             List<NativeTouch.TouchObject> touches = nativeTouch.Touches;
+            if (_touchKinematics != null && (touches.Count > 0 || _touchKinematics.HasActiveTouches))
+            {
+                RecordTouchKinematicsPoll(touches, NX10SystemClock.UtcNow);
+            }
+
             if (touches.Count == 0)
                 return;
 
