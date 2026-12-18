@@ -64,6 +64,7 @@ namespace NX10
         private readonly Queue<DateTime> _eventAddTimestampsUtc = new Queue<DateTime>();
         private readonly List<NX10TouchSampleInput> _touchSampleBuffer = new List<NX10TouchSampleInput>(8);
         private NX10TouchKinematicsTracker _touchKinematics;
+        private NX10LunaGateTracker _lunaGate;
         private DateTime? _lastTelemetryActiveUtc;
         private bool _pauseManagedExternally;
 
@@ -112,6 +113,7 @@ namespace NX10
 
             string baselinePath = Path.Combine(Application.persistentDataPath, "TouchKinematics", "baseline_v1.json");
             _touchKinematics = new NX10TouchKinematicsTracker(baselinePath);
+            MakeLunaGate();
 
 #if ENABLE_INPUT_SYSTEM
             if (Gyroscope.current != null)
@@ -158,6 +160,7 @@ namespace NX10
         private void OnDestroy()
         {
             _touchKinematics?.SaveBaseline();
+            SaveLunaGate();
             StopSensorWorkers();
         }
 
@@ -190,6 +193,7 @@ namespace NX10
             {
                 _touchKinematics?.ClearActiveGestures();
                 _touchKinematics?.SaveBaseline();
+                PauseLunaGate();
                 StopSensorWorkers();
                 EndTelemetryCollectionWindow();
                 _lastTelemetryActiveUtc = NX10SystemClock.UtcNow;
@@ -341,6 +345,7 @@ namespace NX10
             TimeOfLastInterstitial = null;
             _eventAddTimestampsUtc.Clear();
             _touchKinematics?.ResetSessionState();
+            ResetLunaGateSession();
             _lastTelemetryActiveUtc = NX10SystemClock.UtcNow;
         }
 
@@ -360,6 +365,7 @@ namespace NX10
             TimeOfLastInterstitial = null;
             _eventAddTimestampsUtc.Clear();
             _touchKinematics?.ResetSessionState();
+            ResetLunaGateSession();
             _lastTelemetryActiveUtc = NX10SystemClock.UtcNow;
 
             if (currentInferenceWindow != null)
@@ -396,6 +402,7 @@ namespace NX10
             {
                 _touchKinematics?.ClearActiveGestures();
                 _touchKinematics?.SaveBaseline();
+                PauseLunaGate();
                 StopSensorWorkers();
                 EndTelemetryCollectionWindow();
                 EndTelemetryInferenceWindow();
@@ -641,6 +648,7 @@ namespace NX10
             });
 
             currentInferenceWindow?.RecordGyro(rotationRate);
+            LunaGateGyro(rotationRate);
         }
 
         private void CollectAccelData()
@@ -660,6 +668,7 @@ namespace NX10
             });
 
             currentInferenceWindow?.RecordAccel(acceleration);
+            LunaGateAccel(acceleration);
         }
 
         private void CollectMagData()
@@ -738,6 +747,80 @@ namespace NX10
             }
 
             currentInferenceWindow?.RecordTouches(touches);
+        }
+
+        private static double LunaGateNow()
+        {
+            return System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency;
+        }
+
+        private void MakeLunaGate()
+        {
+            try
+            {
+                string path = Path.Combine(Application.persistentDataPath, "LunaGate", "baseline_v1.json");
+                _lunaGate = new NX10LunaGateTracker(path, nativeGyro != null && nativeGyro.GyroSupported);
+            }
+            catch
+            {
+                _lunaGate = null;
+            }
+        }
+
+        internal void SetLunaGateForTesting(NX10LunaGateTracker tracker)
+        {
+            _lunaGate = tracker;
+        }
+
+        // Nothing that the gate's tracker throws may reach a caller: a tracker that threw is dropped, and reads as not ready.
+        internal NX10LunaReading ReadLunaGate()
+        {
+            try
+            {
+                if (_lunaGate != null)
+                    return _lunaGate.Read(LunaGateNow());
+            }
+            catch
+            {
+                _lunaGate = null;
+            }
+
+            return NX10LunaReading.NotReady(NX10LunaGate.WhyError);
+        }
+
+        internal void ResetLunaGateBaseline()
+        {
+            if (_lunaGate == null)
+            {
+                MakeLunaGate();
+            }
+
+            try { _lunaGate?.ResetBaseline(); } catch { _lunaGate = null; }
+        }
+
+        private void LunaGateAccel(Vector3 sample)
+        {
+            try { _lunaGate?.AddAccel(LunaGateNow(), sample.x, sample.y, sample.z); } catch { _lunaGate = null; }
+        }
+
+        private void LunaGateGyro(Vector3 sample)
+        {
+            try { _lunaGate?.AddGyro(LunaGateNow(), sample.x, sample.y, sample.z); } catch { _lunaGate = null; }
+        }
+
+        private void SaveLunaGate()
+        {
+            try { _lunaGate?.SaveBaseline(); } catch { _lunaGate = null; }
+        }
+
+        private void PauseLunaGate()
+        {
+            try { _lunaGate?.OnPause(); } catch { _lunaGate = null; }
+        }
+
+        private void ResetLunaGateSession()
+        {
+            try { _lunaGate?.ResetSessionState(); } catch { _lunaGate = null; }
         }
     }
 }

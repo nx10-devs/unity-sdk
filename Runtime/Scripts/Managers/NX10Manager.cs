@@ -340,6 +340,56 @@ namespace NX10
             }));
         }
 
+        public void ShouldShowAd(NX10LunaGateMode mode, Action<NX10AdAnswer> onAnswer)
+        {
+            if (!IsSessionValid || networkingManager.CurrentSession == null)
+            {
+                inferenceManager?.ClearLastUsedInputs();
+                onAnswer?.Invoke(NX10AdAnswer.NoResult(
+                    NX10AdAnswerReason.NoSession, mode, NX10LunaReading.NotReady(NX10LunaGate.WhyOff)));
+                return;
+            }
+
+            // The gate is read once, before the model starts. A mode other than LogOnly and On does not read it.
+            NX10LunaReading gate;
+            if (mode != NX10LunaGateMode.LogOnly && mode != NX10LunaGateMode.On)
+            {
+                gate = NX10LunaReading.NotReady(NX10LunaGate.WhyOff);
+            }
+            else if (telemetryManager != null)
+            {
+                gate = telemetryManager.ReadLunaGate();
+            }
+            else
+            {
+                gate = NX10LunaReading.NotReady(NX10LunaGate.WhyError);
+            }
+
+            CheckAndRefreshMacroFeaturesIfInactive();
+
+            if (!NX10LunaGate.ModelRuns(mode, gate.State, out NX10AdAnswerReason gateReason))
+            {
+                inferenceManager?.ClearLastUsedInputs();
+                onAnswer?.Invoke(NX10AdAnswer.NoResult(gateReason, mode, gate));
+                return;
+            }
+
+            inferenceManager.RunInference((result =>
+            {
+                if (result == null || result.Length == 0)
+                {
+                    onAnswer?.Invoke(NX10AdAnswer.NoResult(NX10AdAnswerReason.ModelNotReady, mode, gate));
+                    return;
+                }
+
+                float threshold = networkingManager.CurrentSession.GetModelThreshold(
+                    inferenceManager.ModelNameOverride,
+                    inferenceManager.ModelVersionOverride);
+                onAnswer?.Invoke(new NX10AdAnswer(
+                    true, result[0] >= threshold, result[0], threshold, result, NX10AdAnswerReason.Model, mode, gate));
+            }));
+        }
+
         public void ShouldShowOffer(Action<bool, float[]> shouldShowOffer)
         {
             if (!IsSessionValid || networkingManager.CurrentSession == null)
@@ -377,6 +427,7 @@ namespace NX10
         public void PersonalDataDeletionRequested(bool dryRun, System.Action<bool> completedAction)
         {
             string timeStamp = GetCurrentTimestamp();
+            if (!dryRun) telemetryManager?.ResetLunaGateBaseline();
             networkingManager.PersonalDataDeletionRequested(dryRun, timeStamp, completedAction);
         }
 
