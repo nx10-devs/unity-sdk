@@ -57,7 +57,6 @@ namespace NX10
 
         public int SessionEventAddCount { get; private set; }
         public int SessionIapConvertedCount { get; private set; }
-        public bool HasConvertedIapInAppSession { get; private set; }
         public int SessionSoftCurrencySpendCount { get; private set; }
         public DateTime? TimeOfLastInterstitial { get; private set; }
         public DateTime? LastTelemetryActiveUtc => _lastTelemetryActiveUtc;
@@ -338,7 +337,6 @@ namespace NX10
         {
             SessionEventAddCount = 0;
             SessionIapConvertedCount = 0;
-            HasConvertedIapInAppSession = false;
             SessionSoftCurrencySpendCount = 0;
             TimeOfLastInterstitial = null;
             _eventAddTimestampsUtc.Clear();
@@ -428,7 +426,6 @@ namespace NX10
                     string.Equals(outcome, nameof(NX10Manager.Outcome.Converted), StringComparison.OrdinalIgnoreCase))
                 {
                     SessionIapConvertedCount++;
-                    HasConvertedIapInAppSession = true;
                 }
                 else if (string.Equals(eventName, NX10SchemaKeys.Events.VirtualCurrencySpent, StringComparison.Ordinal) &&
                          !IsHardCurrencyEvent(eventData))
