@@ -242,6 +242,30 @@ namespace NX10
             if (ShouldIncludeInput(requiredInputs, "is_ios"))
                 AddScalarTensor(tensors, summaries, "is_ios", GetIsIosValue());
 
+            bool needTouchEma = ShouldIncludeInput(requiredInputs, "touch_ema_10s");
+            bool needZDur = ShouldIncludeInput(requiredInputs, "z_dur_ema_15s");
+            bool needHasZDur = ShouldIncludeInput(requiredInputs, "has_z_dur_ema_15s");
+            bool needZRad = ShouldIncludeInput(requiredInputs, "z_rad_ema_15s");
+            bool needHasZRad = ShouldIncludeInput(requiredInputs, "has_z_rad_ema_15s");
+
+            if (needTouchEma || needZDur || needHasZDur || needZRad || needHasZRad)
+            {
+                NX10TouchKinematicsSnapshot touchSnap = _telemetryManager != null
+                    ? _telemetryManager.GetTouchKinematicsSnapshot(nowUtc)
+                    : default;
+
+                if (needTouchEma)
+                    AddScalarTensor(tensors, summaries, "touch_ema_10s", touchSnap.TouchEma10s);
+                if (needZDur)
+                    AddScalarTensor(tensors, summaries, "z_dur_ema_15s", touchSnap.ZDurEma15s);
+                if (needHasZDur)
+                    AddScalarTensor(tensors, summaries, "has_z_dur_ema_15s", touchSnap.HasZDurEma15s);
+                if (needZRad)
+                    AddScalarTensor(tensors, summaries, "z_rad_ema_15s", touchSnap.ZRadEma15s);
+                if (needHasZRad)
+                    AddScalarTensor(tensors, summaries, "has_z_rad_ema_15s", touchSnap.HasZRadEma15s);
+            }
+
             PopulateDynamicCloudMetricTensors(tensors, requiredInputs, summaries);
 
             return tensors;

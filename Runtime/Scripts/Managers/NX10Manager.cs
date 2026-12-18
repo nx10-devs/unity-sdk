@@ -7,6 +7,9 @@ namespace NX10
 {
     public class NX10Manager : MonoBehaviour
     {
+        private const string priorIapConvertedCountKebabKey = "prior-iap-converted-count";
+        private const string priorIapConvertedCountSnakeKey = "prior_iap_converted_count";
+
         private static NX10Manager _instance;
 
         public static NX10Manager Instance
@@ -340,6 +343,42 @@ namespace NX10
             }));
         }
 
+        internal static bool IsPriorBuyerForOfferGate(
+            float priorCloudIapCount,
+            int sessionIapCount,
+            bool hasConvertedIapInAppSession)
+        {
+            return priorCloudIapCount > 0f || sessionIapCount > 0 || hasConvertedIapInAppSession;
+        }
+
+        internal static bool EvaluateOfferDecision(
+            float priorCloudIapCount,
+            int sessionIapCount,
+            bool hasConvertedIapInAppSession,
+            float[] modelOutput,
+            float threshold)
+        {
+            if (IsPriorBuyerForOfferGate(priorCloudIapCount, sessionIapCount, hasConvertedIapInAppSession))
+            {
+                return false;
+            }
+
+            return modelOutput != null && modelOutput.Length > 0 && modelOutput[0] >= threshold;
+        }
+
+        private bool IsCurrentUserPriorBuyer(NX10SDKSession session)
+        {
+            float priorCloudIap = 0f;
+            if (session != null &&
+                !session.TryGetMetric(priorIapConvertedCountKebabKey, out priorCloudIap))
+            {
+                session.TryGetMetric(priorIapConvertedCountSnakeKey, out priorCloudIap);
+            }
+
+            bool hasAppSessionIap = telemetryManager != null && telemetryManager.HasConvertedIapInAppSession;
+            return IsPriorBuyerForOfferGate(priorCloudIap, LocalIapConvertedCount, hasAppSessionIap);
+        }
+
         public void ShouldShowOffer(Action<bool, float[]> shouldShowOffer)
         {
             if (!IsSessionValid || networkingManager.CurrentSession == null)
@@ -351,12 +390,30 @@ namespace NX10
 
             CheckAndRefreshMacroFeaturesIfInactive();
 
+            if (IsCurrentUserPriorBuyer(networkingManager.CurrentSession))
+            {
+                inferenceManager?.ClearLastUsedInputs();
+                shouldShowOffer?.Invoke(false, null);
+                return;
+            }
+
             inferenceManager.RunInference((result =>
             {
-                float threshold = networkingManager.CurrentSession.GetModelThreshold(
-                    inferenceManager.ModelNameOverride,
-                    inferenceManager.ModelVersionOverride);
-                bool shouldShow = (result != null && result.Length > 0 && result[0] >= threshold);
+                NX10SDKSession activeSession = networkingManager != null ? networkingManager.CurrentSession : null;
+                if (IsCurrentUserPriorBuyer(activeSession))
+                {
+                    inferenceManager?.ClearLastUsedInputs();
+                    shouldShowOffer?.Invoke(false, null);
+                    return;
+                }
+
+                float threshold = activeSession != null
+                    ? activeSession.GetModelThreshold(
+                        inferenceManager.ModelNameOverride,
+                        inferenceManager.ModelVersionOverride)
+                    : 0f;
+
+                bool shouldShow = EvaluateOfferDecision(0f, 0, false, result, threshold);
                 shouldShowOffer?.Invoke(shouldShow, result);
             }));
         }
