@@ -2,7 +2,7 @@ using System;
 using System.IO;
 using Newtonsoft.Json;
 
-namespace NX10
+namespace NX10Legacy
 {
     /// <summary>One second of motion samples, as it stood when it ended.</summary>
     internal struct NX10LunaSecond

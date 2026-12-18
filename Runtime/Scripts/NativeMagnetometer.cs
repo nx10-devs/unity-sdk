@@ -5,7 +5,7 @@ using UnityEngine.UI;
 using UnityEngine.InputSystem;
 #endif
 
-namespace NX10
+namespace NX10Legacy
 {
     public class NativeMagnetometer : MonoBehaviour
     {

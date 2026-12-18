@@ -10,7 +10,7 @@ using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.Networking;
 
-namespace NX10
+namespace NX10Legacy
 {
     public class NX10NetworkingManager : MonoBehaviour
     {

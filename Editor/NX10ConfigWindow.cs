@@ -6,7 +6,7 @@ using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.UIElements;
 
-namespace NX10
+namespace NX10Legacy
 {
     public class NX10ConfigWindow : EditorWindow
     {

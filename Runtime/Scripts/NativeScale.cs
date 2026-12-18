@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using UnityEngine;
 
-namespace NX10
+namespace NX10Legacy
 {
     public class NativeScale : MonoBehaviour
     {

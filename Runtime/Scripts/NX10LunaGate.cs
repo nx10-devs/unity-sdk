@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 
-namespace NX10
+namespace NX10Legacy
 {
     public enum NX10LunaGateMode { Off = 0, LogOnly = 1, On = 2 }
 

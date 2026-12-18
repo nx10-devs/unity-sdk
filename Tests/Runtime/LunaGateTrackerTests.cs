@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using NUnit.Framework;
 
-namespace NX10.Tests
+namespace NX10Legacy.Tests
 {
     /// <summary>Feeds a tracker whole seconds of samples whose features are known.</summary>
     internal static class LunaGateFeed

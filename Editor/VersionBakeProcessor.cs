@@ -4,7 +4,7 @@ using UnityEditor.Build.Reporting;
 using UnityEngine;
 using System.IO;
 
-namespace NX10
+namespace NX10Legacy
 {
     public class VersionBakeProcessor : IPreprocessBuildWithReport
     {

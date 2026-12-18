@@ -7,7 +7,7 @@ using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
 
-namespace NX10.Tests
+namespace NX10Legacy.Tests
 {
     public class MacroFeatureRefreshTests
     {

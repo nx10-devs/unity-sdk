@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using UnityEngine;
 
-namespace NX10
+namespace NX10Legacy
 {
     public class NX10Manager : MonoBehaviour
     {

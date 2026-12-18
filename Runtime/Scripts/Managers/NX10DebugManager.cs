@@ -8,7 +8,7 @@ using UnityEngine;
 //using UnityEngine.InputSystem.EnhancedTouch;
 //#endif
 
-namespace NX10
+namespace NX10Legacy
 {
     public class NX10DebugManager : MonoBehaviour
     {

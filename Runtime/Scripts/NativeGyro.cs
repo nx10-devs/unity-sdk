@@ -6,7 +6,7 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 #endif
 
-namespace NX10
+namespace NX10Legacy
 {
     public class NativeGyro : MonoBehaviour
     {

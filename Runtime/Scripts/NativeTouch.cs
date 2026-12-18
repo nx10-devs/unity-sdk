@@ -8,7 +8,7 @@ using Touch = UnityEngine.InputSystem.EnhancedTouch.Touch;
 #endif
 
 
-namespace NX10
+namespace NX10Legacy
 {
     public class NativeTouch : MonoBehaviour
     {

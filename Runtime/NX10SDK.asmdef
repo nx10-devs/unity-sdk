@@ -1,6 +1,6 @@
 {
     "name": "NX10",
-    "rootNamespace": "NX10",
+    "rootNamespace": "NX10Legacy",
     "references": [
         "Unity.TextMeshPro",
         "Unity.Newtonsoft.Json",

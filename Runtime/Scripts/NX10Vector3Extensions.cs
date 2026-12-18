@@ -1,7 +1,7 @@
 using System;
 using UnityEngine;
 
-namespace NX10
+namespace NX10Legacy
 {
     public static class NX10Vector3Extensions
     {

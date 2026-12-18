@@ -6,7 +6,7 @@ using System.Reflection;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace NX10.Tests
+namespace NX10Legacy.Tests
 {
     public class LunaGateAnswerTests
     {

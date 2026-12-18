@@ -14,7 +14,7 @@ using Gyroscope = UnityEngine.InputSystem.Gyroscope;
 
 [assembly: InternalsVisibleTo("NX10.Tests")]
 
-namespace NX10
+namespace NX10Legacy
 {
     internal static class NX10SystemClock
     {

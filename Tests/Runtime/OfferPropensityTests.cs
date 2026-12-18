@@ -5,7 +5,7 @@ using Newtonsoft.Json;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace NX10.Tests
+namespace NX10Legacy.Tests
 {
     public class OfferPropensityTests
     {
