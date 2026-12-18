@@ -83,6 +83,7 @@ namespace NX10
     public class InferenceModels
     {
         public List<ModelDefinition> adPropensity;
+        public List<ModelDefinition> purchasePropensity;
     }
 
     [Serializable]
