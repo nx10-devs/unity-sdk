@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
@@ -8,9 +9,12 @@ namespace NX10
     {
         public string Token { get; private set; }
         public IReadOnlyList<EndpointInfo> Endpoints => _endpoints;
+        public IReadOnlyDictionary<string, float> Metrics => _metrics;
+        public DateTime? MetricsLastUpdatedUtc { get; private set; }
 
         private List<EndpointInfo> _endpoints = new List<EndpointInfo>();
         private List<ModelDefinition> _ad_propensity_models = new List<ModelDefinition>();
+        private List<ModelDefinition> _purchase_propensity_models = new List<ModelDefinition>();
         private Dictionary<string, float> _metrics = new Dictionary<string, float>();
 
         public int? gyroFrequencyHz { get; private set; }
@@ -42,6 +46,7 @@ namespace NX10
 
             _endpoints = data.endpoints ?? new List<EndpointInfo>();
             _ad_propensity_models = data.models?.adPropensity ?? new List<ModelDefinition>();
+            _purchase_propensity_models = data.models?.purchasePropensity ?? new List<ModelDefinition>();
 
             if (data.deviceConfig != null)
             {
@@ -120,12 +125,24 @@ namespace NX10
             }
 
             _metrics = sanitized;
+            MetricsLastUpdatedUtc = NX10SystemClock.UtcNow;
             return true;
+        }
+
+        public bool TryGetMetric(string metricName, out float value)
+        {
+            if (!string.IsNullOrEmpty(metricName) && _metrics.TryGetValue(metricName, out value))
+            {
+                return true;
+            }
+
+            value = 0f;
+            return false;
         }
 
         public float GetMetric(string metricName)
         {
-            if(_metrics.TryGetValue(metricName, out var metric))
+            if (TryGetMetric(metricName, out var metric))
             {
                 return metric;
             }
@@ -144,45 +161,81 @@ namespace NX10
             return GetModel(name, version)?.downloadUrl;
         }
 
-        public float GetAdPropensityThreshold(string name = null, string version = null, float defaultThreshold = 0f)
+        public float GetModelThreshold(string name = null, string version = null, float defaultThreshold = 0f)
         {
             return GetModel(name, version)?.modelThreshold ?? defaultThreshold;
         }
 
         public ModelDefinition GetAdPropensityModel(string name = null, string version = null)
         {
-            return GetModel(name, version);
+            return GetModel(name, version, logWarnings: true);
         }
 
-        private ModelDefinition GetModel(string name = null, string version = null)
+        public ModelDefinition PeekAdPropensityModel(string name = null, string version = null)
         {
-            if (_ad_propensity_models == null || _ad_propensity_models.Count == 0)
+            return GetModel(name, version, logWarnings: false);
+        }
+
+        internal static ModelDefinition ResolveModel(
+            IReadOnlyList<ModelDefinition> adModels,
+            IReadOnlyList<ModelDefinition> purchaseModels,
+            string name = null,
+            string version = null)
+        {
+            ModelDefinition match = FindModelInList(adModels, name, version);
+            if (match != null)
             {
-                Debug.LogWarning("[NX10] No adPropensity models available in session.");
-                return null;
+                return match;
             }
+
+            return FindModelInList(purchaseModels, name, version);
+        }
+
+        private static ModelDefinition FindModelInList(
+            IReadOnlyList<ModelDefinition> models,
+            string name,
+            string version)
+        {
+            if (models == null || models.Count == 0)
+                return null;
 
             if (string.IsNullOrWhiteSpace(name))
             {
-                ModelDefinition firstModel = _ad_propensity_models.FirstOrDefault(
-                    e => e != null && !string.IsNullOrWhiteSpace(e.downloadUrl));
-
-                if (firstModel == null)
-                {
-                    Debug.LogWarning("[NX10] No valid adPropensity model with a downloadUrl found in session.");
-                }
-
-                return firstModel;
+                return models.FirstOrDefault(e => e != null && !string.IsNullOrWhiteSpace(e.downloadUrl));
             }
 
-            ModelDefinition model = _ad_propensity_models.FirstOrDefault(
+            return models.FirstOrDefault(
                 e => e != null &&
                      e.name == name &&
                      (string.IsNullOrWhiteSpace(version) || e.version == version));
+        }
 
-            if (model == null)
+        private ModelDefinition GetModel(string name = null, string version = null, bool logWarnings = true)
+        {
+            bool hasAdModels = _ad_propensity_models != null && _ad_propensity_models.Count > 0;
+            bool hasPurchaseModels = _purchase_propensity_models != null && _purchase_propensity_models.Count > 0;
+
+            if (!hasAdModels && !hasPurchaseModels)
             {
-                Debug.LogWarning($"[NX10] Model '{name}' (version '{version ?? "any"}') not found in session.");
+                if (logWarnings)
+                {
+                    Debug.LogWarning("[NX10] No inference models available in session.");
+                }
+                return null;
+            }
+
+            ModelDefinition model = ResolveModel(_ad_propensity_models, _purchase_propensity_models, name, version);
+
+            if (model == null && logWarnings)
+            {
+                if (string.IsNullOrWhiteSpace(name))
+                {
+                    Debug.LogWarning("[NX10] No valid inference model with a downloadUrl found in session.");
+                }
+                else
+                {
+                    Debug.LogWarning($"[NX10] Model '{name}' (version '{version ?? "any"}') not found in session.");
+                }
             }
 
             return model;
@@ -193,7 +246,9 @@ namespace NX10
             Token = null;
             _endpoints.Clear();
             _ad_propensity_models.Clear();
+            _purchase_propensity_models.Clear();
             _metrics.Clear();
+            MetricsLastUpdatedUtc = null;
         }
     }
 }

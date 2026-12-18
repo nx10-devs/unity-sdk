@@ -25,6 +25,9 @@ namespace NX10
             public const string AdFinished = "ad_finished";
             public const string RewardedOfferShown = "rewarded_offer_shown";
             public const string RewardedOfferHidden = "rewarded_offer_hidden";
+            public const string InAppPurchase = "in_app_purchase";
+            public const string VirtualCurrencySpent = "virtual_currency_spent";
+            public const string VirtualCurrencyGained = "virtual_currency_gained";
         }
 
         public static class Metadata
@@ -36,6 +39,8 @@ namespace NX10
             public const string Amount = "amount";
             public const string Trigger = "trigger";
             public const string Reason = "reason";
+            public const string Currency = "currency";
+            public const string IsHardCurrency = "is_hard_currency";
         }
 
         public static class Views
@@ -77,6 +82,14 @@ namespace NX10
             public const string UserClosed = "user_closed";
             public const string ViewChanged = "view_changed";
             public const string Expired = "expired";
+        }
+
+        public static class HardCurrencies
+        {
+            public const string Gold = "gold";
+            public const string Diamonds = "diamonds";
+            public const string Gems = "gems";
+            public const string Rubies = "rubies";
         }
     }
 }

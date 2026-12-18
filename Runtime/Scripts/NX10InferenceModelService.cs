@@ -11,15 +11,37 @@ using UnityEngine.Networking;
 
 namespace NX10
 {
+    public readonly struct NX10InferenceInputSummary
+    {
+        public string Name { get; }
+        public int Length { get; }
+        public float? ScalarValue { get; }
+
+        public NX10InferenceInputSummary(string name, int length, float? scalarValue = null)
+        {
+            Name = name;
+            Length = length;
+            ScalarValue = scalarValue;
+        }
+    }
+
     public class NX10InferenceModelService : IDisposable
     {
         private Model _runtimeModel;
         private Worker _worker;
         private readonly BackendType _backendType;
         private readonly string _cacheDirectory;
+        private readonly HashSet<string> _modelInputNames = new HashSet<string>(StringComparer.Ordinal);
+        private readonly List<string> _lastBoundInputNames = new List<string>();
 
         public bool IsReady => _worker != null;
         public string CacheDirectory => _cacheDirectory;
+        public IReadOnlyCollection<string> ModelInputNames => _modelInputNames;
+        public IReadOnlyList<string> LastBoundInputNames => _lastBoundInputNames;
+        internal ISet<string> ModelInputNameSet => _modelInputNames;
+
+        public bool HasInput(string inputName) =>
+            !string.IsNullOrEmpty(inputName) && _modelInputNames.Contains(inputName);
 
         public event Action<float> OnDownloadProgress;
         public event Action OnModelLoaded;
@@ -130,6 +152,17 @@ namespace NX10
 
             Dispose();
             _runtimeModel = ModelLoader.Load(filePath);
+            if (_runtimeModel?.inputs != null)
+            {
+                for (int i = 0; i < _runtimeModel.inputs.Count; i++)
+                {
+                    string inputName = _runtimeModel.inputs[i].name;
+                    if (!string.IsNullOrEmpty(inputName))
+                    {
+                        _modelInputNames.Add(inputName);
+                    }
+                }
+            }
             _worker = new Worker(_runtimeModel, _backendType);
         }
 
@@ -142,11 +175,39 @@ namespace NX10
             if (_worker == null)
                 throw new InvalidOperationException("Worker is not initialized.");
 
+            _lastBoundInputNames.Clear();
+
             if (inputTensors != null)
             {
-                foreach(string key in inputTensors.Keys)
+                if (_runtimeModel?.inputs != null && _runtimeModel.inputs.Count > 0)
                 {
-                    _worker.SetInput(key, inputTensors[key]);
+                    for (int i = 0; i < _runtimeModel.inputs.Count; i++)
+                    {
+                        string expectedName = _runtimeModel.inputs[i].name;
+                        if (string.IsNullOrEmpty(expectedName))
+                            continue;
+
+                        if (inputTensors.TryGetValue(expectedName, out Tensor tensor) && tensor != null)
+                        {
+                            _worker.SetInput(expectedName, tensor);
+                            _lastBoundInputNames.Add(expectedName);
+                        }
+                        else
+                        {
+                            UnityEngine.Debug.LogWarning($"[NX10] Loaded model expects input '{expectedName}', which was not provided.");
+                        }
+                    }
+                }
+                else
+                {
+                    foreach (var kvp in inputTensors)
+                    {
+                        if (kvp.Value != null)
+                        {
+                            _worker.SetInput(kvp.Key, kvp.Value);
+                            _lastBoundInputNames.Add(kvp.Key);
+                        }
+                    }
                 }
             }
 
@@ -238,6 +299,8 @@ namespace NX10
             _worker?.Dispose();
             _worker = null;
             _runtimeModel = null;
+            _modelInputNames.Clear();
+            _lastBoundInputNames.Clear();
         }
     }
 }
